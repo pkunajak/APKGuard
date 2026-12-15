@@ -6,7 +6,7 @@
     <string name="home_title">APK Guard</string>
     <string name="home_subtitle">Check an app is safe before you install it</string>
     <string name="home_scan_file">Scan APK file</string>
-    <string name="home_scan_file_desc">Pick a downloaded .apk file from your device</string>
+    <string name="home_scan_file_desc">Pick a downloaded .apk, .xapk, .apks, or .apkm file</string>
     <string name="home_scan_installed">Check installed apps</string>
     <string name="home_scan_installed_desc">See whether installed apps request risky permissions</string>
     <string name="home_privacy_note">Privacy: analysis runs entirely on your device. No history is stored, no ads, no trackers.</string>
@@ -24,7 +24,7 @@
     <string name="stage_finalizing">Summarizing results…</string>
 
     <!-- Errors -->
-    <string name="error_not_apk">That file is not a .apk (.xapk / split APKs are not supported yet). Please pick a .apk file.</string>
+    <string name="error_not_apk">Unsupported file type. Please pick a .apk, .xapk, .apks, or .apkm file.</string>
     <string name="error_corrupt">This APK file cannot be read or is corrupted.</string>
     <string name="error_not_found">The selected app or file was not found.</string>
     <string name="error_generic">Something went wrong. Please try again.</string>
@@ -58,6 +58,8 @@
     <string name="sig_scheme_template">Signing schemes: %1$s</string>
     <string name="share_text">Share as text</string>
     <string name="share_image">Share as image</string>
+    <string name="share_markdown">Export Markdown</string>
+    <string name="share_json">Export JSON</string>
     <string name="scan_again">Scan again</string>
     <string name="strings_urls_found">URLs found: %1$d</string>
     <string name="strings_ips_found">Raw IP addresses found: %1$d</string>
@@ -84,14 +86,37 @@
     <string name="vt_error_rate_limit">Free-tier quota exceeded (4 requests/minute). Please try again shortly.</string>
     <string name="vt_error_invalid_key">The API key is invalid. Check it in Settings.</string>
     <string name="vt_error_network">Cannot reach VirusTotal. Check your internet connection.</string>
-    <string name="vt_error_too_large">File is larger than the 32 MB free-tier upload limit.</string>
+    <string name="vt_error_too_large">File is larger than the 650 MB VirusTotal upload limit.</string>
     <string name="vt_error_cannot_upload">No file is available for upload (some devices block reading installed APKs). Hash lookup was not possible either.</string>
+    <string name="vt_cancel_scan">Cancel</string>
     <string name="more_findings">+ %1$d more findings</string>
+    <string name="show_all_findings">Show all (%1$d)</string>
+    <string name="show_less_findings">Show top 8</string>
+    <string name="copy_sha256">Copy SHA-256</string>
+    <string name="copied_sha256">SHA-256 copied</string>
+    <string name="vt_open_web">View on VirusTotal web</string>
+    <string name="app_info_file_size">File size</string>
+    <string name="app_info_dex_count">DEX files</string>
+    <string name="section_structure">Package structure</string>
+    <string name="structure_embedded">Embedded executables (%1$d)</string>
+    <string name="structure_packers">Packer indicators</string>
+    <string name="structure_native_libs">Native libraries (%1$d)</string>
+    <string name="action_install_apk">Proceed to install APK</string>
+    <string name="action_install_permission_hint">Allow “Install unknown apps” for APK Guard, then tap install again.</string>
+    <string name="action_app_settings_uninstall">Open app settings / Uninstall</string>
 
     <!-- Installed apps -->
     <string name="installed_title">Installed apps</string>
     <string name="installed_search_hint">Search apps…</string>
     <string name="installed_include_system">Show system apps</string>
+    <string name="installed_filter_sideloaded">Sideloaded only</string>
+    <string name="installed_sort_name">Sort: Name</string>
+    <string name="installed_sort_recent">Sort: Recent</string>
+    <string name="installed_quick_audit">Quick audit sideloaded (%1$d)</string>
+    <string name="installed_audit_running">Auditing %1$d / %2$d…</string>
+    <string name="installed_audit_cancel">Cancel</string>
+    <string name="installed_audit_clear">Clear</string>
+    <string name="installed_audit_summary">Audit complete: %1$d dangerous, %2$d suspicious, %3$d safe</string>
     <string name="installed_empty">No apps found</string>
 
     <!-- Settings -->
@@ -101,6 +126,9 @@
     <string name="settings_vt_key_hint">Paste your free API key from virustotal.com</string>
     <string name="settings_vt_key_save">Save</string>
     <string name="settings_vt_key_saved">API key saved</string>
+    <string name="settings_vt_key_test">Test key</string>
+    <string name="settings_vt_key_testing">Verifying API key…</string>
+    <string name="settings_vt_key_valid">API key is valid</string>
     <string name="settings_vt_key_show">Show key</string>
     <string name="settings_vt_key_hide">Hide key</string>
     <string name="settings_vt_howto">Create a free account at virustotal.com → profile → API key, then paste it here. Scans always look the file up by hash first; the file itself is only uploaded when you explicitly allow it.</string>

@@ -56,4 +56,34 @@ class StringsAnalyzerTest {
         assertFalse(StringsAnalyzer.looksLikeVersionNumber("10.0.0.2"))
         assertFalse(StringsAnalyzer.looksLikeVersionNumber("172.16.0.1"))
     }
+
+    @Test
+    fun `filters invalid ipv4 octets above 255`() {
+        val result = StringsAnalyzer.analyze("bad 999.888.777.666 and 256.0.0.1 vs good 45.77.212.36")
+        assertEquals(listOf("45.77.212.36"), result.rawIps)
+        assertFalse(StringsAnalyzer.isValidIpv4("256.0.0.1"))
+        assertTrue(StringsAnalyzer.isValidIpv4("45.77.212.36"))
+    }
+
+    @Test
+    fun `detects content sms uri`() {
+        val result = StringsAnalyzer.analyze("Uri.parse(\"content://sms/inbox\")")
+        assertTrue(result.hasSmsContentUri)
+    }
+
+    @Test
+    fun `filters boilerplate schema urls while keeping app urls and detects webhooks`() {
+        val result = StringsAnalyzer.analyze(
+            "http://schemas.android.com/apk/res/android " +
+                "https://www.w3.org/2001/XMLSchema " +
+                "http://insecure.c2.example/gate " +
+                "https://api.telegram.org/bot123456:ABC/sendMessage " +
+                "InMemoryDexClassLoader Runtime.getRuntime().exec",
+        )
+        assertFalse(result.urls.any { it.contains("schemas.android.com") || it.contains("w3.org") })
+        assertEquals(listOf("http://insecure.c2.example/gate"), result.cleartextUrls)
+        assertEquals(1, result.c2WebhookHits.size)
+        assertTrue(result.hasDexClassLoader)
+        assertTrue(result.hasShellExec)
+    }
 }

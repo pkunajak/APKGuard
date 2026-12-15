@@ -1,5 +1,8 @@
 package com.apkguard.app.ui.screens
 
+import android.content.Intent
+import android.net.Uri
+import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -8,25 +11,31 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedCard
+import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -39,7 +48,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -51,6 +63,9 @@ import com.apkguard.app.domain.model.ScanReport
 import com.apkguard.app.domain.model.Severity
 import com.apkguard.app.domain.model.Verdict
 import com.apkguard.app.domain.model.VtSummary
+import com.apkguard.app.domain.scanner.InstallerCatalog
+import com.apkguard.app.domain.scanner.ScoringEngine
+import com.apkguard.app.ui.ScanController
 import com.apkguard.app.ui.ScanViewModel
 import com.apkguard.app.ui.isThaiNow
 import com.apkguard.app.ui.localized
@@ -66,17 +81,18 @@ fun ResultScreen(
     onOpenSettings: () -> Unit,
 ) {
     val state by vm.scanState.collectAsStateWithLifecycle()
-    val report = (state as? ScanViewModel.ScanState.Done)?.report
+    val report = (state as? ScanController.ScanState.Done)?.report
     if (report == null) {
         LaunchedEffectOnce { onScanAgain() }
         return
     }
 
     val isThai = isThaiNow()
+    val context = LocalContext.current
     val vtState by vm.vtState.collectAsStateWithLifecycle()
     val vtKey by vm.vtApiKey.collectAsStateWithLifecycle()
 
-    if (vtState is ScanViewModel.VtUiState.AwaitingUploadConsent) {
+    if (vtState is ScanController.VtUiState.AwaitingUploadConsent) {
         AlertDialog(
             onDismissRequest = { vm.dismissVtUpload() },
             title = { Text(stringResource(R.string.vt_not_found_title)) },
@@ -94,42 +110,84 @@ fun ResultScreen(
         )
     }
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        VerdictHeader(report)
-        SummarySection(report)
-        VtSection(vm, report, vtState, hasKey = vtKey.isNotBlank(), onOpenSettings = onOpenSettings)
-        PermissionsSection(report)
-        SignatureSection(report)
-        AppInfoSection(report)
-        StringsSection(report)
-
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+    Scaffold(contentWindowInsets = WindowInsets.safeDrawing) { innerPadding ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding)
+                .verticalScroll(rememberScrollState())
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            OutlinedButton(
-                onClick = { vm.shareText(isThai) },
-                modifier = Modifier.weight(1f),
-            ) { Text(stringResource(R.string.share_text)) }
-            OutlinedButton(
-                onClick = { vm.shareImage(isThai) },
-                modifier = Modifier.weight(1f),
-            ) { Text(stringResource(R.string.share_image)) }
+            VerdictHeader(report)
+            SummarySection(report)
+            VtSection(vm, report, vtState, hasKey = vtKey.isNotBlank(), onOpenSettings = onOpenSettings)
+            PermissionsSection(report)
+            SignatureSection(report)
+            AppInfoSection(report)
+            StructureSection(report)
+            StringsSection(report)
+
+            val installHint = stringResource(R.string.action_install_permission_hint)
+            if (!report.identity.isInstalledApp && report.verdict == Verdict.SAFE && vm.lastScanFile?.exists() == true) {
+                Button(
+                    onClick = {
+                        val started = vm.installLastScannedApk(context)
+                        if (!started) {
+                            Toast.makeText(context, installHint, Toast.LENGTH_LONG).show()
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                ) { Text(stringResource(R.string.action_install_apk)) }
+            }
+            val installedPkg = report.identity.packageName
+            if (report.identity.isInstalledApp && installedPkg != null) {
+                OutlinedButton(
+                    onClick = { vm.openInstalledAppSettings(context, installedPkg) },
+                    colors = if (report.verdict != Verdict.SAFE) {
+                        ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error)
+                    } else {
+                        ButtonDefaults.outlinedButtonColors()
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                ) { Text(stringResource(R.string.action_app_settings_uninstall)) }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                OutlinedButton(
+                    onClick = { vm.shareText(isThai) },
+                    modifier = Modifier.weight(1f),
+                ) { Text(stringResource(R.string.share_text)) }
+                OutlinedButton(
+                    onClick = { vm.shareImage(isThai) },
+                    modifier = Modifier.weight(1f),
+                ) { Text(stringResource(R.string.share_image)) }
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                OutlinedButton(
+                    onClick = { vm.shareMarkdown(isThai) },
+                    modifier = Modifier.weight(1f),
+                ) { Text(stringResource(R.string.share_markdown)) }
+                OutlinedButton(
+                    onClick = { vm.shareJson() },
+                    modifier = Modifier.weight(1f),
+                ) { Text(stringResource(R.string.share_json)) }
+            }
+            Button(
+                onClick = {
+                    vm.reset()
+                    onScanAgain()
+                },
+                modifier = Modifier.fillMaxWidth(),
+            ) { Text(stringResource(R.string.scan_again)) }
+            Spacer(Modifier.size(12.dp))
         }
-        Button(
-            onClick = {
-                vm.reset()
-                onScanAgain()
-            },
-            modifier = Modifier.fillMaxWidth(),
-        ) { Text(stringResource(R.string.scan_again)) }
-        Spacer(Modifier.size(12.dp))
     }
 }
 
@@ -194,7 +252,8 @@ private fun SummarySection(report: ScanReport) {
                 stringResource(R.string.result_summary_title),
                 style = MaterialTheme.typography.titleMedium,
             )
-            val notable = report.findings.filter { it.severity != Severity.INFO }
+            val notable = ScoringEngine.topFindings(report.findings, count = Int.MAX_VALUE)
+            var showAll by rememberSaveable { mutableStateOf(false) }
             if (notable.isEmpty()) {
                 Text(
                     stringResource(R.string.no_findings),
@@ -202,14 +261,15 @@ private fun SummarySection(report: ScanReport) {
                     style = MaterialTheme.typography.bodyMedium,
                 )
             } else {
-                notable.take(8).forEach { FindingRow(it) }
-                val rest = notable.size - 8
-                if (rest > 0) {
-                    Text(
-                        stringResource(R.string.more_findings, rest),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+                val visible = if (showAll) notable else notable.take(8)
+                visible.forEach { FindingRow(it) }
+                if (notable.size > 8) {
+                    TextButton(onClick = { showAll = !showAll }) {
+                        Text(
+                            if (showAll) stringResource(R.string.show_less_findings)
+                            else stringResource(R.string.show_all_findings, notable.size),
+                        )
+                    }
                 }
             }
         }
@@ -258,7 +318,7 @@ private fun severityColor(severity: Severity): Color = when (severity) {
 private fun VtSection(
     vm: ScanViewModel,
     report: ScanReport,
-    vtState: ScanViewModel.VtUiState,
+    vtState: ScanController.VtUiState,
     hasKey: Boolean,
     onOpenSettings: () -> Unit,
 ) {
@@ -278,18 +338,25 @@ private fun VtSection(
             )
 
             when (vtState) {
-                ScanViewModel.VtUiState.Running -> Row(
+                ScanController.VtUiState.Running -> Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    modifier = Modifier.fillMaxWidth(),
                 ) {
                     CircularProgressIndicator(
                         modifier = Modifier.size(20.dp),
                         strokeWidth = 2.dp,
                     )
-                    Text(stringResource(R.string.vt_running))
+                    Text(
+                        stringResource(R.string.vt_running),
+                        modifier = Modifier.weight(1f),
+                    )
+                    TextButton(onClick = { vm.cancelVtScan() }) {
+                        Text(stringResource(R.string.vt_cancel_scan))
+                    }
                 }
 
-                is ScanViewModel.VtUiState.Error -> Column(
+                is ScanController.VtUiState.Error -> Column(
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     Text(
@@ -322,6 +389,21 @@ private fun VtSection(
                     }
                 }
             }
+            val sha = report.sha256
+            if (sha != null) {
+                val context = LocalContext.current
+                TextButton(
+                    onClick = {
+                        val intent = Intent(
+                            Intent.ACTION_VIEW,
+                            Uri.parse("https://www.virustotal.com/gui/file/$sha"),
+                        ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        runCatching { context.startActivity(intent) }
+                    },
+                ) {
+                    Text(stringResource(R.string.vt_open_web))
+                }
+            }
         }
     }
 }
@@ -348,13 +430,13 @@ private fun VtResultContent(vt: VtSummary) {
     }
 }
 
-private fun vtErrorRes(code: ScanViewModel.VtErrorCode): Int = when (code) {
-    ScanViewModel.VtErrorCode.RATE_LIMIT -> R.string.vt_error_rate_limit
-    ScanViewModel.VtErrorCode.INVALID_KEY -> R.string.vt_error_invalid_key
-    ScanViewModel.VtErrorCode.NETWORK -> R.string.vt_error_network
-    ScanViewModel.VtErrorCode.TOO_LARGE -> R.string.vt_error_too_large
-    ScanViewModel.VtErrorCode.PROCESSING -> R.string.vt_processing
-    ScanViewModel.VtErrorCode.CANNOT_UPLOAD -> R.string.vt_error_cannot_upload
+private fun vtErrorRes(code: ScanController.VtErrorCode): Int = when (code) {
+    ScanController.VtErrorCode.RATE_LIMIT -> R.string.vt_error_rate_limit
+    ScanController.VtErrorCode.INVALID_KEY -> R.string.vt_error_invalid_key
+    ScanController.VtErrorCode.NETWORK -> R.string.vt_error_network
+    ScanController.VtErrorCode.TOO_LARGE -> R.string.vt_error_too_large
+    ScanController.VtErrorCode.PROCESSING -> R.string.vt_processing
+    ScanController.VtErrorCode.CANNOT_UPLOAD -> R.string.vt_error_cannot_upload
 }
 
 // ---------------------------------------------------------------- sections
@@ -446,20 +528,22 @@ private fun SignatureSection(report: ScanReport) {
             Text(stringResource(R.string.sig_missing))
             return@ExpandableSection
         }
-        val schemes = listOf(
-            "v1" to sig.hasV1,
-            "v2" to sig.hasV2,
-            "v3" to sig.hasV3,
-        ).joinToString("   ") { "${it.first} ${if (it.second) "✓" else "✗"}" }
-        Text(
-            stringResource(R.string.sig_scheme_template, schemes),
-            style = MaterialTheme.typography.bodyMedium,
-        )
-        if (sig.certificates.isEmpty() && !sig.hasV2 && !sig.hasV3) {
+        if (sig.schemesKnown) {
+            val schemes = listOf(
+                "v1" to sig.hasV1,
+                "v2" to sig.hasV2,
+                "v3" to sig.hasV3,
+            ).joinToString("   ") { "${it.first} ${if (it.second) "✓" else "✗"}" }
             Text(
-                stringResource(R.string.sig_missing),
-                color = MaterialTheme.colorScheme.error,
+                stringResource(R.string.sig_scheme_template, schemes),
+                style = MaterialTheme.typography.bodyMedium,
             )
+            if (sig.certificates.isEmpty() && !sig.hasV2 && !sig.hasV3) {
+                Text(
+                    stringResource(R.string.sig_missing),
+                    color = MaterialTheme.colorScheme.error,
+                )
+            }
         }
         val dateFormat = remember {
             SimpleDateFormat.getDateInstance(SimpleDateFormat.MEDIUM, Locale.getDefault())
@@ -484,26 +568,83 @@ private fun SignatureSection(report: ScanReport) {
 
 @Composable
 private fun AppInfoSection(report: ScanReport) {
+    val clipboard = LocalClipboardManager.current
+    val context = LocalContext.current
+    val copiedMsg = stringResource(R.string.copied_sha256)
+
     ExpandableSection(title = stringResource(R.string.section_app_info)) {
         report.identity.versionName?.let { LabelValue(stringResource(R.string.app_info_version), it) }
         report.identity.packageName?.let { LabelValue(stringResource(R.string.app_info_package), it) }
         report.identity.targetSdk?.let { LabelValue(stringResource(R.string.app_info_target_sdk), it.toString()) }
         report.identity.minSdk?.let { LabelValue(stringResource(R.string.app_info_min_sdk), it.toString()) }
+        report.fileSizeBytes?.let { LabelValue(stringResource(R.string.app_info_file_size), formatBytes(it)) }
+        report.dexCount?.takeIf { it > 0 }?.let {
+            LabelValue(stringResource(R.string.app_info_dex_count), it.toString())
+        }
         if (report.identity.isInstalledApp) {
             LabelValue(
                 stringResource(R.string.app_info_installer),
-                installerText(report.identity.installerPackage),
+                InstallerCatalog.lookup(report.identity.installerPackage).name.localized(),
             )
         }
-        report.sha256?.let { LabelValue(stringResource(R.string.vt_hash), it) }
+        report.sha256?.let { sha ->
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    LabelValue(stringResource(R.string.vt_hash), sha)
+                }
+                IconButton(
+                    onClick = {
+                        clipboard.setText(AnnotatedString(sha))
+                        Toast.makeText(context, copiedMsg, Toast.LENGTH_SHORT).show()
+                    },
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.ContentCopy,
+                        contentDescription = stringResource(R.string.copy_sha256),
+                    )
+                }
+            }
+        }
     }
 }
 
 @Composable
-private fun installerText(installer: String?): String = when (installer) {
-    "com.android.vending" -> stringResource(R.string.installer_play)
-    null -> stringResource(R.string.installer_sideloaded)
-    else -> "${stringResource(R.string.installer_unknown)} ($installer)"
+private fun StructureSection(report: ScanReport) {
+    val st = report.structure ?: return
+    if (st.embeddedExecutables.isEmpty() && st.packerIndicators.isEmpty() && st.nativeLibraries.isEmpty()) return
+    ExpandableSection(title = stringResource(R.string.section_structure)) {
+        if (st.embeddedExecutables.isNotEmpty()) {
+            Text(
+                stringResource(R.string.structure_embedded, st.embeddedExecutables.size),
+                style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.error,
+            )
+            st.embeddedExecutables.forEach {
+                Text(it, style = MaterialTheme.typography.bodySmall)
+            }
+        }
+        if (st.packerIndicators.isNotEmpty()) {
+            LabelValue(
+                stringResource(R.string.structure_packers),
+                st.packerIndicators.joinToString(", "),
+            )
+        }
+        if (st.nativeLibraries.isNotEmpty()) {
+            LabelValue(
+                stringResource(R.string.structure_native_libs, st.nativeLibraries.size),
+                st.nativeLibraries.joinToString(", "),
+            )
+        }
+    }
+}
+
+private fun formatBytes(bytes: Long): String = when {
+    bytes >= 1024L * 1024L -> String.format(Locale.US, "%.2f MB", bytes / (1024.0 * 1024.0))
+    bytes >= 1024L -> String.format(Locale.US, "%.1f KB", bytes / 1024.0)
+    else -> "$bytes B"
 }
 
 @Composable

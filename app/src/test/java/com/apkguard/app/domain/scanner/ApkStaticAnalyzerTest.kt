@@ -1,8 +1,10 @@
 package com.apkguard.app.domain.scanner
 
+import com.apkguard.app.domain.model.ApkStructureInfo
 import com.apkguard.app.domain.model.AppFlags
 import com.apkguard.app.domain.model.AppIdentity
 import com.apkguard.app.domain.model.CertificateInfo
+import com.apkguard.app.domain.model.InstalledComparison
 import com.apkguard.app.domain.model.PermissionInfo
 import com.apkguard.app.domain.model.RiskLevel
 import com.apkguard.app.domain.model.SignatureInfo
@@ -49,6 +51,14 @@ class ApkStaticAnalyzerTest {
         flags: AppFlags? = null,
         accessibility: Boolean = false,
         notificationListener: Boolean = false,
+        deviceAdmin: Boolean = false,
+        vpnService: Boolean = false,
+        hasLauncherActivity: Boolean? = null,
+        unprotectedExportedComponents: List<String> = emptyList(),
+        structure: ApkStructureInfo? = null,
+        installedComparison: InstalledComparison? = null,
+        isSystemApp: Boolean = false,
+        splitArchiveEntries: Int? = null,
         nowMs: Long = System.currentTimeMillis(),
     ) = ApkStaticAnalyzer.Input(
         identity = identity,
@@ -59,6 +69,14 @@ class ApkStaticAnalyzerTest {
         appFlags = flags,
         declaresAccessibilityService = accessibility,
         declaresNotificationListenerService = notificationListener,
+        declaresDeviceAdminReceiver = deviceAdmin,
+        declaresVpnService = vpnService,
+        hasLauncherActivity = hasLauncherActivity,
+        unprotectedExportedComponents = unprotectedExportedComponents,
+        structure = structure,
+        installedComparison = installedComparison,
+        isSystemApp = isSystemApp,
+        splitArchiveEntries = splitArchiveEntries,
         nowMs = nowMs,
     )
 
@@ -212,5 +230,123 @@ class ApkStaticAnalyzerTest {
     fun `multiple dex files is INFO only`() {
         val findings = ApkStaticAnalyzer.analyze(input(dexCount = 4))
         assertEquals(Severity.INFO, findings.first { it.id == "manifest:multiple_dex" }.severity)
+    }
+
+    @Test
+    fun `sms content uri keyword produces MEDIUM finding`() {
+        val scan = StringsScanResult(
+            urls = emptyList(),
+            rawIps = emptyList(),
+            keywordHits = listOf("content://sms"),
+        )
+        val findings = ApkStaticAnalyzer.analyze(input(strings = scan))
+        assertEquals(Severity.MEDIUM, findings.first { it.id == "strings:sms_uri" }.severity)
+    }
+
+    @Test
+    fun `unknown scheme flags on unreadable installed apk do not trigger v1only or missing`() {
+        val now = System.currentTimeMillis()
+        val findings = ApkStaticAnalyzer.analyze(
+            input(
+                signature = SignatureInfo(
+                    hasV1 = false,
+                    hasV2 = false,
+                    hasV3 = false,
+                    certificates = listOf(validCert(nowMs = now)),
+                    schemesKnown = false,
+                ),
+                nowMs = now,
+            ),
+        )
+        assertTrue(findings.none { it.id == "sig:v1only" || it.id == "sig:missing" })
+    }
+
+    @Test
+    fun `accessibility plus overlay or notification listener triggers banking rat combo`() {
+        val findings = ApkStaticAnalyzer.analyze(
+            input(
+                permissions = listOf(
+                    perm("android.permission.SYSTEM_ALERT_WINDOW", Severity.MEDIUM),
+                ),
+                accessibility = true,
+            ),
+        )
+        assertEquals(Severity.CRITICAL, findings.first { it.id == "combo:banking_rat" }.severity)
+    }
+
+    @Test
+    fun `installed certificate mismatch is CRITICAL while matching cert is clean`() {
+        val now = System.currentTimeMillis()
+        val sig = SignatureInfo(true, true, false, listOf(validCert(nowMs = now)))
+        val mismatch = ApkStaticAnalyzer.analyze(
+            input(
+                signature = sig,
+                installedComparison = InstalledComparison(
+                    installedVersionCode = 5L,
+                    installedVersionName = "5.0",
+                    installedCertSha256s = setOf("different_hash"),
+                ),
+                nowMs = now,
+            ),
+        )
+        assertEquals(Severity.CRITICAL, mismatch.first { it.id == "sig:cert_mismatch_installed" }.severity)
+        assertEquals(Severity.LOW, mismatch.first { it.id == "meta:version_downgrade" }.severity)
+
+        val matched = ApkStaticAnalyzer.analyze(
+            input(
+                signature = sig,
+                installedComparison = InstalledComparison(
+                    installedVersionCode = 1L,
+                    installedVersionName = "1.0",
+                    installedCertSha256s = setOf("ab"),
+                ),
+                nowMs = now,
+            ),
+        )
+        assertTrue(matched.none { it.id == "sig:cert_mismatch_installed" || it.id == "meta:version_downgrade" })
+    }
+
+    @Test
+    fun `manifest, structure, and c2 string signals emit expected findings`() {
+        val findings = ApkStaticAnalyzer.analyze(
+            input(
+                flags = AppFlags(debuggable = false, allowBackup = false, usesCleartextTraffic = true),
+                deviceAdmin = true,
+                vpnService = true,
+                hasLauncherActivity = false,
+                unprotectedExportedComponents = listOf(".OpenReceiver"),
+                structure = ApkStructureInfo(
+                    embeddedExecutables = listOf("assets/drop.apk"),
+                    nativeLibraries = listOf("libnative.so"),
+                    packerIndicators = listOf("libjiagu"),
+                ),
+                strings = StringsAnalyzer.analyze("https://api.telegram.org/bot123/sendMessage http://c2.example/x"),
+                splitArchiveEntries = 3,
+            ),
+        )
+        assertEquals(Severity.LOW, findings.first { it.id == "manifest:cleartext_traffic" }.severity)
+        assertEquals(Severity.HIGH, findings.first { it.id == "service:device_admin" }.severity)
+        assertEquals(Severity.MEDIUM, findings.first { it.id == "service:vpn" }.severity)
+        assertEquals(Severity.MEDIUM, findings.first { it.id == "manifest:hidden_icon" }.severity)
+        assertEquals(Severity.LOW, findings.first { it.id == "manifest:exported_components" }.severity)
+        assertEquals(Severity.HIGH, findings.first { it.id == "structure:embedded_payload" }.severity)
+        assertEquals(Severity.MEDIUM, findings.first { it.id == "structure:packer" }.severity)
+        assertEquals(Severity.INFO, findings.first { it.id == "structure:native_libs" }.severity)
+        assertEquals(Severity.HIGH, findings.first { it.id == "strings:c2_webhook" }.severity)
+        assertEquals(Severity.LOW, findings.first { it.id == "strings:cleartext_urls" }.severity)
+        assertEquals(Severity.INFO, findings.first { it.id == "meta:split_apk_bundle" }.severity)
+    }
+
+    @Test
+    fun `package installer counts as sideloaded whereas Galaxy Store does not`() {
+        val sideloaded = ApkStaticAnalyzer.analyze(
+            input(identity = identity(isInstalledApp = true, installer = "com.google.android.packageinstaller")),
+        )
+        assertTrue(sideloaded.any { it.id == "meta:side_loaded" })
+
+        val galaxy = ApkStaticAnalyzer.analyze(
+            input(identity = identity(isInstalledApp = true, installer = "com.sec.android.app.samsungapps")),
+        )
+        assertTrue(galaxy.none { it.id == "meta:side_loaded" })
     }
 }

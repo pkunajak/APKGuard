@@ -1,240 +1,105 @@
 package com.apkguard.app.ui
 
 import android.app.Application
+import android.content.Context
+import android.content.Intent
 import android.net.Uri
 import android.provider.OpenableColumns
+import android.provider.Settings
+import androidx.core.content.FileProvider
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.apkguard.app.ApkGuardApplication
 import com.apkguard.app.data.apk.ApkFileParser
+import com.apkguard.app.data.apk.SplitApkExtractor
 import com.apkguard.app.data.installed.InstalledAppProvider
 import com.apkguard.app.data.settings.SettingsRepository
 import com.apkguard.app.data.share.ReportShareManager
 import com.apkguard.app.data.vt.VirusTotalRepository
-import com.apkguard.app.data.vt.VtException
-import com.apkguard.app.domain.model.AppIdentity
-import com.apkguard.app.domain.model.Finding
-import com.apkguard.app.domain.model.PermissionInfo
-import com.apkguard.app.domain.model.ScanReport
 import com.apkguard.app.domain.model.ScanStage
-import com.apkguard.app.domain.model.SignatureInfo
-import com.apkguard.app.domain.model.StringsScanResult
-import com.apkguard.app.domain.model.VtSummary
-import com.apkguard.app.domain.scanner.ApkStaticAnalyzer
-import com.apkguard.app.domain.scanner.PermissionRiskCatalog
-import com.apkguard.app.domain.scanner.ScoringEngine
-import com.apkguard.app.domain.scanner.VtSeverityMapper
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.flow
-import kotlinx.coroutines.flow.stateIn
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 
 /**
- * Orchestrates scans. Results live in memory only — nothing is persisted,
- * matching the privacy promise (no scan history).
+ * Android ViewModel wrapper delegating scan/VT/audit orchestration to [ScanController].
+ * Results live in memory only — nothing is persisted, matching the privacy promise.
  */
 class ScanViewModel(app: Application) : AndroidViewModel(app) {
 
-    sealed interface ScanState {
-        data object Idle : ScanState
-        data class Scanning(val stage: ScanStage) : ScanState
-        data class Error(val code: MessageCode) : ScanState
-        data class Done(val report: ScanReport) : ScanState
-    }
-
-    enum class MessageCode { NOT_APK, CORRUPT, NOT_FOUND, GENERIC }
-
-    sealed interface VtUiState {
-        data object Idle : VtUiState
-        data object Running : VtUiState
-        data object AwaitingUploadConsent : VtUiState
-        data class Done(val summary: VtSummary) : VtUiState
-        data class Error(val code: VtErrorCode) : VtUiState
-    }
-
-    enum class VtErrorCode { RATE_LIMIT, INVALID_KEY, NETWORK, TOO_LARGE, PROCESSING, CANNOT_UPLOAD }
-
-    private val apkParser = ApkFileParser()
-    private val installedProvider = InstalledAppProvider(app)
-    private val vtRepository = VirusTotalRepository()
-    private val shareManager = ReportShareManager(app)
-
     val settingsRepository = SettingsRepository(app)
 
-    val vtApiKey: StateFlow<String> = settingsRepository.virusTotalApiKey
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), "")
+    private val controller = ScanController(
+        scope = viewModelScope,
+        apkParser = ApkFileParser(),
+        installedProvider = InstalledAppProvider(app),
+        vtRepository = VirusTotalRepository(),
+        settingsRepository = settingsRepository,
+        shareManager = ReportShareManager(app),
+        cleanupCaches = {
+            ApkGuardApplication.cleanupTemporaryCaches(getApplication<Application>().cacheDir)
+        },
+    )
 
-    private val _scanState = MutableStateFlow<ScanState>(ScanState.Idle)
-    val scanState: StateFlow<ScanState> = _scanState.asStateFlow()
+    val vtApiKey: StateFlow<String> = controller.vtApiKey
+    val scanState: StateFlow<ScanController.ScanState> = controller.scanState
+    val vtState: StateFlow<ScanController.VtUiState> = controller.vtState
+    val batchAuditState: StateFlow<ScanController.BatchAuditState> = controller.batchAuditState
+    val keyTestState: StateFlow<ScanController.KeyTestState> = controller.keyTestState
 
-    private val _vtState = MutableStateFlow<VtUiState>(VtUiState.Idle)
-    val vtState: StateFlow<VtUiState> = _vtState.asStateFlow()
-
-    /**
-     * The APK of the last scan, kept in cache so VirusTotal can upload it if —
-     * and only if — the user consents. Overwritten by the next scan.
-     */
-    var lastScanFile: File? = null
-        private set
+    val lastScanFile: File? get() = controller.lastScanFile
 
     // ------------------------------------------------------------ scans
 
     fun scanApkFile(uri: Uri) {
-        if (_scanState.value is ScanState.Scanning) return
-        viewModelScope.launch {
+        if (controller.isScanning()) return
+        controller.launchScan {
             try {
                 val displayName = queryDisplayName(uri)
-                if (displayName != null && !displayName.endsWith(".apk", ignoreCase = true)) {
-                    _scanState.value = ScanState.Error(MessageCode.NOT_APK)
-                    return@launch
+                if (displayName != null && !SplitApkExtractor.isSupportedFileName(displayName)) {
+                    controller.setError(ScanController.MessageCode.NOT_APK)
+                    return@launchScan
                 }
 
-                _scanState.value = ScanState.Scanning(ScanStage.COPYING)
-                val tempFile = withContext(Dispatchers.IO) {
-                    val target = File(getApplication<Application>().cacheDir, TEMP_SCAN_FILE)
-                    getApplication<Application>().contentResolver.openInputStream(uri)?.use { ins ->
-                        target.outputStream().use { out -> ins.copyTo(out) }
-                    } ?: throw IllegalStateException("cannot open input stream")
-                    target
-                }
-                runFileScan(tempFile)
-            } catch (_: Exception) {
-                _scanState.value = ScanState.Error(MessageCode.CORRUPT)
-            }
-        }
-    }
+                controller.setScanningStage(ScanStage.COPYING)
+                val cacheDir = getApplication<Application>().cacheDir
+                val scansDir = File(cacheDir, SCANS_DIR).apply { mkdirs() }
+                val targetApk = File(scansDir, TEMP_SCAN_FILE)
 
-    fun scanInstalledApp(packageName: String) {
-        if (_scanState.value is ScanState.Scanning) return
-        viewModelScope.launch {
-            try {
-                _scanState.value = ScanState.Scanning(ScanStage.PARSING)
-                withContext(Dispatchers.IO) {
-                    val deep = installedProvider.deepInfo(packageName) ?: throw NotFound()
-
-                    _scanState.value = ScanState.Scanning(ScanStage.PERMISSIONS)
-                    val grantedMap = deep.permissions.associateWith { it in deep.grantedPermissions }
-                    val permissions = PermissionRiskCatalog.toPermissionInfos(deep.permissions, grantedMap)
-
-                    // Deep static pass only when the APK file itself is readable;
-                    // otherwise we gracefully fall back to metadata-only analysis.
-                    var strings: StringsScanResult? = null
-                    var dexCount: Int? = null
-                    var sha256: String? = null
-                    val apkFile = deep.apkFile
-                    if (apkFile != null) {
-                        _scanState.value = ScanState.Scanning(ScanStage.STRINGS)
-                        strings = apkParser.scanStrings(apkFile)
-                        dexCount = apkParser.countDexFiles(apkFile)
-                        sha256 = apkParser.sha256(apkFile)
+                val splitEntries = withContext(Dispatchers.IO) {
+                    if (displayName != null && SplitApkExtractor.isSplitArchiveName(displayName)) {
+                        val bundleFile = File(cacheDir, TEMP_BUNDLE_FILE)
+                        try {
+                            copyUriToFile(uri, bundleFile)
+                            val extracted = SplitApkExtractor.extractBaseApk(bundleFile, targetApk)
+                                ?: throw ApkFileParser.ApkParseException("No base APK in archive")
+                            extracted.apkEntryCount
+                        } finally {
+                            bundleFile.delete()
+                        }
+                    } else {
+                        copyUriToFile(uri, targetApk)
+                        null
                     }
-
-                    _scanState.value = ScanState.Scanning(ScanStage.FINALIZING)
-                    val findings = ApkStaticAnalyzer.analyze(
-                        ApkStaticAnalyzer.Input(
-                            identity = deep.identity,
-                            permissions = permissions,
-                            signature = deep.signature,
-                            strings = strings,
-                            dexCount = dexCount,
-                            appFlags = deep.flags,
-                            declaresAccessibilityService = deep.declaresAccessibilityService,
-                            declaresNotificationListenerService = deep.declaresNotificationListenerService,
-                        ),
-                    )
-                    publishReport(deep.identity, sha256, permissions, deep.signature, strings, dexCount, findings)
-                    lastScanFile = apkFile
                 }
-            } catch (e: NotFound) {
-                _scanState.value = ScanState.Error(MessageCode.NOT_FOUND)
+                controller.executeFileScan(targetApk, splitArchiveEntries = splitEntries)
+            } catch (e: CancellationException) {
+                throw e
             } catch (_: Exception) {
-                _scanState.value = ScanState.Error(MessageCode.GENERIC)
+                controller.setError(ScanController.MessageCode.CORRUPT)
             }
         }
     }
 
-    private suspend fun runFileScan(file: File) {
-        try {
-            withContext(Dispatchers.IO) {
-                _scanState.value = ScanState.Scanning(ScanStage.PARSING)
-                val manifest = apkParser.parseManifest(file)
-
-                _scanState.value = ScanState.Scanning(ScanStage.PERMISSIONS)
-                val permissions = PermissionRiskCatalog.toPermissionInfos(manifest.permissions)
-
-                _scanState.value = ScanState.Scanning(ScanStage.SIGNATURE)
-                val signature = apkParser.readSignature(file)
-
-                _scanState.value = ScanState.Scanning(ScanStage.STRINGS)
-                val strings = apkParser.scanStrings(file)
-                val dexCount = apkParser.countDexFiles(file)
-                val sha256 = apkParser.sha256(file)
-
-                _scanState.value = ScanState.Scanning(ScanStage.FINALIZING)
-                val identity = AppIdentity(
-                    appName = manifest.label ?: manifest.packageName,
-                    packageName = manifest.packageName,
-                    versionName = manifest.versionName,
-                    versionCode = manifest.versionCode,
-                    minSdk = manifest.minSdk,
-                    targetSdk = manifest.targetSdk,
-                    installerPackage = null,
-                    firstInstallTimeMs = null,
-                    isInstalledApp = false,
-                )
-                val findings = ApkStaticAnalyzer.analyze(
-                    ApkStaticAnalyzer.Input(
-                        identity = identity,
-                        permissions = permissions,
-                        signature = signature,
-                        strings = strings,
-                        dexCount = dexCount,
-                    ),
-                )
-                publishReport(identity, sha256, permissions, signature, strings, dexCount, findings)
-                lastScanFile = file
-            }
-        } catch (_: ApkFileParser.ApkParseException) {
-            _scanState.value = ScanState.Error(MessageCode.CORRUPT)
-        } catch (_: Exception) {
-            _scanState.value = ScanState.Error(MessageCode.GENERIC)
-        }
+    private fun copyUriToFile(uri: Uri, target: File) {
+        getApplication<Application>().contentResolver.openInputStream(uri)?.use { ins ->
+            target.outputStream().use { out -> ins.copyTo(out) }
+        } ?: throw IllegalStateException("cannot open input stream")
     }
 
-    private fun publishReport(
-        identity: AppIdentity,
-        sha256: String?,
-        permissions: List<PermissionInfo>,
-        signature: SignatureInfo?,
-        strings: StringsScanResult?,
-        dexCount: Int?,
-        findings: List<Finding>,
-    ) {
-        val score = ScoringEngine.score(findings)
-        _vtState.value = VtUiState.Idle
-        _scanState.value = ScanState.Done(
-            ScanReport(
-                identity = identity,
-                sha256 = sha256,
-                permissions = permissions,
-                signature = signature,
-                stringsScan = strings,
-                dexCount = dexCount,
-                findings = findings,
-                score = score,
-                verdict = ScoringEngine.verdict(score),
-                vt = null,
-                scannedAtMs = System.currentTimeMillis(),
-            ),
-        )
-    }
-
-    private class NotFound : Exception()
+    fun scanInstalledApp(packageName: String) = controller.scanInstalledApp(packageName)
 
     private fun queryDisplayName(uri: Uri): String? = try {
         getApplication<Application>().contentResolver
@@ -246,112 +111,70 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
 
     // ------------------------------------------------------------ VirusTotal
 
-    /** Hash-first lookup. Falls back to an upload-consent dialog when unknown. */
-    fun startVtScan() {
-        val report = (_scanState.value as? ScanState.Done)?.report ?: return
-        val apiKey = vtApiKey.value
-        if (apiKey.isBlank() || _vtState.value is VtUiState.Running) return
-
-        viewModelScope.launch {
-            _vtState.value = VtUiState.Running
-            try {
-                val summary = report.sha256?.let { sha ->
-                    withContext(Dispatchers.IO) { vtRepository.lookupByHash(sha, apiKey) }
-                }
-                when {
-                    summary != null -> applyVtResult(summary)
-                    lastScanFile?.exists() == true -> _vtState.value = VtUiState.AwaitingUploadConsent
-                    else -> _vtState.value = VtUiState.Error(VtErrorCode.CANNOT_UPLOAD)
-                }
-            } catch (e: VtException) {
-                _vtState.value = VtUiState.Error(e.toErrorCode())
-            } catch (_: Exception) {
-                _vtState.value = VtUiState.Error(VtErrorCode.NETWORK)
-            }
-        }
-    }
-
-    fun confirmVtUpload() {
-        val report = (_scanState.value as? ScanState.Done)?.report ?: return
-        val apiKey = vtApiKey.value
-        val file = lastScanFile?.takeIf { it.exists() }
-        val sha256 = report.sha256
-        if (apiKey.isBlank() || _vtState.value is VtUiState.Running) return
-        if (file == null || sha256 == null) {
-            _vtState.value = VtUiState.Error(VtErrorCode.CANNOT_UPLOAD)
-            return
-        }
-
-        viewModelScope.launch {
-            _vtState.value = VtUiState.Running
-            try {
-                val summary = withContext(Dispatchers.IO) {
-                    vtRepository.uploadAndScan(file, sha256, apiKey)
-                }
-                if (summary != null) applyVtResult(summary)
-                else _vtState.value = VtUiState.Error(VtErrorCode.PROCESSING)
-            } catch (e: VtException) {
-                _vtState.value = VtUiState.Error(e.toErrorCode())
-            } catch (_: Exception) {
-                _vtState.value = VtUiState.Error(VtErrorCode.NETWORK)
-            }
-        }
-    }
-
-    fun dismissVtUpload() {
-        if (_vtState.value is VtUiState.AwaitingUploadConsent) _vtState.value = VtUiState.Idle
-    }
-
-    private fun applyVtResult(summary: VtSummary) {
-        val done = _scanState.value as? ScanState.Done ?: return
-        val vtFinding = VtSeverityMapper.findingFor(summary)
-        val findings = done.report.findings.filterNot { it.id == vtFinding.id } + vtFinding
-        val score = ScoringEngine.score(findings)
-        _scanState.value = ScanState.Done(
-            done.report.copy(
-                findings = findings,
-                score = score,
-                verdict = ScoringEngine.verdict(score),
-                vt = summary,
-            ),
-        )
-        _vtState.value = VtUiState.Done(summary)
-    }
-
-    private fun VtException.toErrorCode(): VtErrorCode = when (this) {
-        is VtException.RateLimited -> VtErrorCode.RATE_LIMIT
-        is VtException.InvalidKey -> VtErrorCode.INVALID_KEY
-        is VtException.TooLarge -> VtErrorCode.TOO_LARGE
-        is VtException.Processing -> VtErrorCode.PROCESSING
-        else -> VtErrorCode.NETWORK
-    }
+    fun startVtScan() = controller.startVtScan()
+    fun confirmVtUpload() = controller.confirmVtUpload()
+    fun dismissVtUpload() = controller.dismissVtUpload()
+    fun cancelVtScan() = controller.cancelVtScan()
+    fun testVirusTotalApiKey(candidateKey: String) = controller.testVirusTotalApiKey(candidateKey)
+    fun clearKeyTestState() = controller.clearKeyTestState()
 
     // ------------------------------------------------------------ misc
 
-    fun loadInstalledApps(includeSystem: Boolean) = flow {
-        emit(withContext(Dispatchers.IO) { installedProvider.list(includeSystem) })
+    fun loadInstalledApps(includeSystem: Boolean) = controller.loadInstalledApps(includeSystem)
+
+    fun startSideloadQuickAudit(rows: List<InstalledAppProvider.InstalledAppRow>) =
+        controller.startSideloadQuickAudit(rows)
+
+    fun cancelQuickAudit() = controller.cancelQuickAudit()
+    fun clearQuickAudit() = controller.clearQuickAudit()
+
+    /**
+     * Launches the Android system installer for the last scanned standalone APK.
+     * Returns false if redirected to "Install unknown apps" permission settings.
+     */
+    fun installLastScannedApk(context: Context): Boolean {
+        val file = lastScanFile?.takeIf { it.exists() && it.parentFile?.name == SCANS_DIR } ?: return false
+        if (!context.packageManager.canRequestPackageInstalls()) {
+            val settingsIntent = Intent(
+                Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                Uri.parse("package:${context.packageName}"),
+            ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            context.startActivity(settingsIntent)
+            return false
+        }
+        val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+        val installIntent = Intent(Intent.ACTION_VIEW).apply {
+            setDataAndType(uri, "application/vnd.android.package-archive")
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        context.startActivity(installIntent)
+        return true
     }
 
-    fun saveVirusTotalApiKey(value: String) {
-        viewModelScope.launch { settingsRepository.setVirusTotalApiKey(value) }
+    fun openInstalledAppSettings(context: Context, packageName: String) {
+        val intent = Intent(
+            Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+            Uri.parse("package:$packageName"),
+        ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        context.startActivity(intent)
     }
 
-    fun shareText(isThai: Boolean) {
-        val report = (_scanState.value as? ScanState.Done)?.report ?: return
-        shareManager.shareText(report, isThai)
-    }
+    fun saveVirusTotalApiKey(value: String) = controller.saveVirusTotalApiKey(value)
+    fun shareText(isThai: Boolean) = controller.shareText(isThai)
+    fun shareImage(isThai: Boolean) = controller.shareImage(isThai)
+    fun shareMarkdown(isThai: Boolean) = controller.shareMarkdown(isThai)
+    fun shareJson() = controller.shareJson()
+    fun cancelScan() = controller.cancelScan()
+    fun reset() = controller.reset()
 
-    fun shareImage(isThai: Boolean) {
-        val report = (_scanState.value as? ScanState.Done)?.report ?: return
-        shareManager.shareImage(report, isThai)
-    }
-
-    fun reset() {
-        _scanState.value = ScanState.Idle
-        _vtState.value = VtUiState.Idle
+    override fun onCleared() {
+        super.onCleared()
+        ApkGuardApplication.cleanupTemporaryCaches(getApplication<Application>().cacheDir)
     }
 
     private companion object {
+        const val SCANS_DIR = "scans"
         const val TEMP_SCAN_FILE = "scan_cache.apk"
+        const val TEMP_BUNDLE_FILE = "scan_bundle_cache.zip"
     }
 }

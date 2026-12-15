@@ -6,7 +6,7 @@
     <string name="home_title">APK Guard</string>
     <string name="home_subtitle">ตรวจสอบให้แน่ใจก่อนติดตั้งแอป</string>
     <string name="home_scan_file">สแกนไฟล์ APK</string>
-    <string name="home_scan_file_desc">เลือกไฟล์ .apk ที่ดาวน์โหลดมาจากในเครื่องของคุณ</string>
+    <string name="home_scan_file_desc">เลือกไฟล์ .apk, .xapk, .apks หรือ .apkm จากในเครื่องของคุณ</string>
     <string name="home_scan_installed">ตรวจแอปในเครื่อง</string>
     <string name="home_scan_installed_desc">ดูว่าแอปที่ติดตั้งไว้ขอสิทธิ์ที่เสี่ยงหรือไม่</string>
     <string name="home_privacy_note">ความเป็นส่วนตัว: การตรวจสอบทำบนเครื่องของคุณทั้งหมด ไม่เก็บประวัติ ไม่มีโฆษณา ไม่มีการติดตาม</string>
@@ -24,7 +24,7 @@
     <string name="stage_finalizing">กำลังสรุปผล…</string>
 
     <!-- ข้อผิดพลาด -->
-    <string name="error_not_apk">ไฟล์ที่เลือกไม่ใช่ .apk (ยังไม่รองรับ .xapk หรือ split APK) กรุณาเลือกไฟล์ .apk</string>
+    <string name="error_not_apk">ไฟล์ที่เลือกไม่รองรับ กรุณาเลือกไฟล์ .apk, .xapk, .apks หรือ .apkm</string>
     <string name="error_corrupt">ไฟล์ APK นี้อ่านไม่ได้หรือเสียหาย</string>
     <string name="error_not_found">ไม่พบแอปหรือไฟล์ที่เลือก</string>
     <string name="error_generic">เกิดข้อผิดพลาด กรุณาลองอีกครั้ง</string>
@@ -58,6 +58,8 @@
     <string name="sig_scheme_template">รูปแบบการเซ็น: %1$s</string>
     <string name="share_text">แชร์เป็นข้อความ</string>
     <string name="share_image">แชร์เป็นรูปภาพ</string>
+    <string name="share_markdown">ส่งออก Markdown</string>
+    <string name="share_json">ส่งออก JSON</string>
     <string name="scan_again">สแกนใหม่</string>
     <string name="strings_urls_found">พบ URL จำนวน %1$d รายการ</string>
     <string name="strings_ips_found">พบ IP address ตรง ๆ จำนวน %1$d รายการ</string>
@@ -84,14 +86,37 @@
     <string name="vt_error_rate_limit">ใช้งานเกินโควตาบัญชีฟรี (4 ครั้ง/นาที) กรุณารอสักครู่แล้วลองอีกครั้ง</string>
     <string name="vt_error_invalid_key">API key ไม่ถูกต้อง ตรวจสอบได้ที่หน้าการตั้งค่า</string>
     <string name="vt_error_network">เชื่อมต่อกับ VirusTotal ไม่ได้ กรุณาตรวจสอบอินเทอร์เน็ต</string>
-    <string name="vt_error_too_large">ไฟล์ใหญ่เกินขีดจำกัด 32MB ของบัญชีฟรี</string>
+    <string name="vt_error_too_large">ไฟล์ใหญ่เกินขีดจำกัด 650 MB ของ VirusTotal</string>
     <string name="vt_error_cannot_upload">ไม่มีไฟล์ต้นฉบับให้อัปโหลด (บางเครื่องบล็อกการอ่าน APK ของแอปที่ติดตั้งแล้ว) และไม่สามารถค้นหาด้วย hash ได้เช่นกัน</string>
+    <string name="vt_cancel_scan">ยกเลิก</string>
     <string name="more_findings">และอีก %1$d รายการ</string>
+    <string name="show_all_findings">ดูทั้งหมด (%1$d รายการ)</string>
+    <string name="show_less_findings">ย่อรายการ</string>
+    <string name="copy_sha256">คัดลอก SHA-256</string>
+    <string name="copied_sha256">คัดลอก SHA-256 แล้ว</string>
+    <string name="vt_open_web">ดูผลบนเว็บ VirusTotal</string>
+    <string name="app_info_file_size">ขนาดไฟล์</string>
+    <string name="app_info_dex_count">จำนวนไฟล์ DEX</string>
+    <string name="section_structure">โครงสร้างไฟล์แพ็กเกจ</string>
+    <string name="structure_embedded">ไฟล์ปฏิบัติการที่ซ่อนอยู่ (%1$d)</string>
+    <string name="structure_packers">ตัวแพ็ก / ปกปิดโค้ดที่พบ</string>
+    <string name="structure_native_libs">Native libraries (%1$d)</string>
+    <string name="action_install_apk">ดำเนินการติดตั้ง APK</string>
+    <string name="action_install_permission_hint">กรุณาอนุญาต “ติดตั้งแอปที่ไม่รู้จัก” สำหรับ APK Guard แล้วกดติดตั้งอีกครั้ง</string>
+    <string name="action_app_settings_uninstall">เปิดหน้าข้อมูลแอป / ถอนการติดตั้ง</string>
 
     <!-- แอปในเครื่อง -->
     <string name="installed_title">แอปในเครื่อง</string>
     <string name="installed_search_hint">ค้นหาแอป…</string>
     <string name="installed_include_system">แสดงแอประบบด้วย</string>
+    <string name="installed_filter_sideloaded">เฉพาะติดตั้งเอง</string>
+    <string name="installed_sort_name">เรียง: ชื่อ</string>
+    <string name="installed_sort_recent">เรียง: ล่าสุด</string>
+    <string name="installed_quick_audit">สแกนด่วนแอปติดตั้งเอง (%1$d)</string>
+    <string name="installed_audit_running">กำลังตรวจ %1$d / %2$d…</string>
+    <string name="installed_audit_cancel">ยกเลิก</string>
+    <string name="installed_audit_clear">ล้างผล</string>
+    <string name="installed_audit_summary">ตรวจครบแล้ว: อันตราย %1$d · น่าสงสัย %2$d · ปลอดภัย %3$d</string>
     <string name="installed_empty">ไม่พบแอป</string>
 
     <!-- การตั้งค่า -->
@@ -101,6 +126,9 @@
     <string name="settings_vt_key_hint">วาง API key ฟรีของคุณจาก virustotal.com</string>
     <string name="settings_vt_key_save">บันทึก</string>
     <string name="settings_vt_key_saved">บันทึก API key เรียบร้อยแล้ว</string>
+    <string name="settings_vt_key_test">ทดสอบ key</string>
+    <string name="settings_vt_key_testing">กำลังตรวจสอบ API key…</string>
+    <string name="settings_vt_key_valid">API key ใช้งานได้ปกติ</string>
     <string name="settings_vt_key_show">แสดง key</string>
     <string name="settings_vt_key_hide">ซ่อน key</string>
     <string name="settings_vt_howto">สมัครบัญชีฟรีที่ virustotal.com → โปรไฟล์ → API key แล้วนำมาวางที่นี่ การตรวจจะค้นหาด้วย hash ก่อนเสมอ และอัปโหลดไฟล์จริงเฉพาะเมื่อคุณกดยืนยันเท่านั้น</string>

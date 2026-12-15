@@ -1,6 +1,8 @@
 package com.apkguard.app.ui
 
+import android.net.Uri
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
@@ -20,8 +22,23 @@ object Routes {
 }
 
 @Composable
-fun ApkGuardApp(vm: ScanViewModel = viewModel()) {
+fun ApkGuardApp(
+    vm: ScanViewModel = viewModel(),
+    pendingUri: Uri? = null,
+    onPendingUriConsumed: () -> Unit = {},
+) {
     val navController = rememberNavController()
+
+    LaunchedEffect(pendingUri) {
+        if (pendingUri != null) {
+            vm.cancelScan()
+            vm.scanApkFile(pendingUri)
+            onPendingUriConsumed()
+            navController.navigate(Routes.SCANNING) {
+                launchSingleTop = true
+            }
+        }
+    }
 
     fun backHome() {
         navController.popBackStack(Routes.HOME, inclusive = false)

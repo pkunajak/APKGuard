@@ -4,24 +4,29 @@ import android.content.Context
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.apkguard.app.ui.SettingsGateway
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 
 private val Context.dataStore by preferencesDataStore(name = "apk_guard_settings")
 
-/** Stores the optional VirusTotal API key. Nothing else is ever persisted. */
-class SettingsRepository(private val context: Context) {
+/** Stores the optional VirusTotal API key (encrypted via Android Keystore). */
+class SettingsRepository(private val context: Context) : SettingsGateway {
 
     private val vtKey = stringPreferencesKey("virustotal_api_key")
 
-    val virusTotalApiKey: Flow<String> = context.dataStore.data.map { prefs ->
-        prefs[vtKey].orEmpty()
+    override val virusTotalApiKey: Flow<String> = context.dataStore.data.map { prefs ->
+        KeystoreCipher.decrypt(prefs[vtKey].orEmpty())
     }
 
-    suspend fun setVirusTotalApiKey(value: String) {
+    override suspend fun setVirusTotalApiKey(value: String) {
         context.dataStore.edit { prefs ->
             val trimmed = value.trim()
-            if (trimmed.isEmpty()) prefs.remove(vtKey) else prefs[vtKey] = trimmed
+            if (trimmed.isEmpty()) {
+                prefs.remove(vtKey)
+            } else {
+                prefs[vtKey] = KeystoreCipher.encrypt(trimmed) ?: trimmed
+            }
         }
     }
 }

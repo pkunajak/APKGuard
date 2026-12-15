@@ -46,6 +46,9 @@ data class VtEngineResult(
 data class VtUploadResponse(val data: VtUploadData? = null)
 
 @Serializable
+data class VtUploadUrlResponse(val data: String? = null)
+
+@Serializable
 data class VtUploadData(val id: String? = null)
 
 @Serializable

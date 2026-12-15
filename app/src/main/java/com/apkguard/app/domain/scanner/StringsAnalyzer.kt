@@ -22,10 +22,24 @@ object StringsAnalyzer {
         "supersu",
         "chmod 777",
         "DexClassLoader",
+        "InMemoryDexClassLoader",
+        "Runtime.getRuntime().exec",
+        "api.telegram.org/bot",
+        "discord.com/api/webhooks",
         "content://sms",
     )
 
     private val benignIps = setOf("127.0.0.1", "0.0.0.0", "255.255.255.255")
+
+    private val boilerplateHosts = listOf(
+        "schemas.android.com",
+        "www.w3.org",
+        "ns.adobe.com",
+        "xmlpull.org",
+        "purl.org",
+        "openxmlformats.org",
+        "www.apache.org/licenses",
+    )
 
     fun analyze(
         text: String,
@@ -34,6 +48,7 @@ object StringsAnalyzer {
     ): StringsScanResult {
         val urls = URL_REGEX.findAll(text)
             .map { it.value.trimEnd('.', ',') }
+            .filterNot(::isBoilerplateUrl)
             .toSortedSet()
             .take(maxUrls)
             .toList()
@@ -43,12 +58,26 @@ object StringsAnalyzer {
 
         val ips = IP_REGEX.findAll(text)
             .map { it.value }
-            .filter { it !in benignIps && !looksLikeVersionNumber(it) }
+            .filter { isValidIpv4(it) && it !in benignIps && !looksLikeVersionNumber(it) }
             .toSortedSet()
             .take(maxIps)
             .toList()
 
         return StringsScanResult(urls = urls, rawIps = ips, keywordHits = keywordHits)
+    }
+
+    internal fun isBoilerplateUrl(url: String): Boolean {
+        val lower = url.lowercase()
+        return boilerplateHosts.any { lower.contains(it) }
+    }
+
+    internal fun isValidIpv4(ip: String): Boolean {
+        val parts = ip.split(".")
+        if (parts.size != 4) return false
+        return parts.all { part ->
+            val n = part.toIntOrNull() ?: return@all false
+            n in 0..255
+        }
     }
 
     /**

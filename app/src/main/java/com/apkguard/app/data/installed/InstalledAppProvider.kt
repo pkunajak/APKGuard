@@ -7,13 +7,17 @@ import android.content.pm.PackageInfo
 import android.content.pm.PackageManager
 import android.content.pm.Signature
 import android.os.Build
+import com.apkguard.app.data.apk.ApkFileParser
+import com.apkguard.app.data.apk.ApkSigningBlockReader
+import com.apkguard.app.data.apk.toCertificateInfo
 import com.apkguard.app.domain.model.AppFlags
 import com.apkguard.app.domain.model.AppIdentity
 import com.apkguard.app.domain.model.CertificateInfo
+import com.apkguard.app.domain.model.InstalledComparison
 import com.apkguard.app.domain.model.SignatureInfo
+import com.apkguard.app.ui.InstalledAppsGateway
 import java.io.ByteArrayInputStream
 import java.io.File
-import java.security.MessageDigest
 import java.security.cert.CertificateFactory
 import java.security.cert.X509Certificate
 
@@ -22,7 +26,7 @@ import java.security.cert.X509Certificate
  * When the app's APK file is readable we hand it back so the full static
  * engine can run on it; otherwise the caller falls back to metadata-only analysis.
  */
-class InstalledAppProvider(private val context: Context) {
+class InstalledAppProvider(private val context: Context) : InstalledAppsGateway {
 
     private val pm: PackageManager get() = context.packageManager
 
@@ -32,6 +36,7 @@ class InstalledAppProvider(private val context: Context) {
         val isSystem: Boolean,
         val installerPackage: String?,
         val versionName: String?,
+        val firstInstallTimeMs: Long,
     )
 
     data class DeepInfo(
@@ -42,10 +47,11 @@ class InstalledAppProvider(private val context: Context) {
         val flags: AppFlags,
         val declaresAccessibilityService: Boolean,
         val declaresNotificationListenerService: Boolean,
+        val isSystemApp: Boolean,
         val apkFile: File?,
     )
 
-    fun list(includeSystem: Boolean): List<InstalledAppRow> = try {
+    override fun list(includeSystem: Boolean): List<InstalledAppRow> = try {
         pm.getInstalledPackages(0)
             .asSequence()
             .filter { includeSystem || !isSystemApp(it) }
@@ -65,6 +71,7 @@ class InstalledAppProvider(private val context: Context) {
         isSystem = isSystemApp(this),
         installerPackage = safeInstaller(packageName),
         versionName = @Suppress("DEPRECATION") versionName,
+        firstInstallTimeMs = firstInstallTime,
     )
 
     fun safeInstaller(packageName: String): String? = try {
@@ -83,23 +90,41 @@ class InstalledAppProvider(private val context: Context) {
         null
     }
 
-    fun deepInfo(packageName: String): DeepInfo? {
-        val packageInfo: PackageInfo = try {
-            if (Build.VERSION.SDK_INT >= 28) {
-                pm.getPackageInfo(
-                    packageName,
-                    PackageManager.GET_PERMISSIONS or PackageManager.GET_SIGNING_CERTIFICATES,
-                )
-            } else {
-                @Suppress("DEPRECATION")
-                pm.getPackageInfo(
-                    packageName,
-                    PackageManager.GET_PERMISSIONS or PackageManager.GET_SIGNATURES,
-                )
-            }
-        } catch (_: Exception) {
-            return null
+    override fun installedComparison(packageName: String): InstalledComparison? {
+        val packageInfo = getSigningPackageInfo(packageName) ?: return null
+        val certs = extractCertificates(packageInfo)
+        val versionCode = if (Build.VERSION.SDK_INT >= 28) {
+            packageInfo.longVersionCode
+        } else {
+            @Suppress("DEPRECATION")
+            packageInfo.versionCode.toLong()
         }
+        return InstalledComparison(
+            installedVersionCode = versionCode,
+            installedVersionName = @Suppress("DEPRECATION") packageInfo.versionName,
+            installedCertSha256s = certs.mapNotNull { it.sha256 }.toSet(),
+        )
+    }
+
+    private fun getSigningPackageInfo(packageName: String): PackageInfo? = try {
+        if (Build.VERSION.SDK_INT >= 28) {
+            pm.getPackageInfo(
+                packageName,
+                PackageManager.GET_PERMISSIONS or PackageManager.GET_SIGNING_CERTIFICATES,
+            )
+        } else {
+            @Suppress("DEPRECATION")
+            pm.getPackageInfo(
+                packageName,
+                PackageManager.GET_PERMISSIONS or PackageManager.GET_SIGNATURES,
+            )
+        }
+    } catch (_: Exception) {
+        null
+    }
+
+    override fun deepInfo(packageName: String): DeepInfo? {
+        val packageInfo: PackageInfo = getSigningPackageInfo(packageName) ?: return null
 
         val appInfo = packageInfo.applicationInfo ?: return null
         val label = appInfo.loadLabel(pm).toString()
@@ -133,6 +158,7 @@ class InstalledAppProvider(private val context: Context) {
             ),
             declaresAccessibilityService = declaresService(packageName, ACCESSIBILITY_ACTION),
             declaresNotificationListenerService = declaresService(packageName, NOTIFICATION_LISTENER_ACTION),
+            isSystemApp = isSystemApp(packageInfo),
             apkFile = apkFile,
         )
     }
@@ -150,10 +176,10 @@ class InstalledAppProvider(private val context: Context) {
         return granted
     }
 
-    private fun readSignature(packageInfo: PackageInfo): SignatureInfo? {
+    private fun extractCertificates(packageInfo: PackageInfo): List<CertificateInfo> {
         val signatures: List<Signature> = try {
             if (Build.VERSION.SDK_INT >= 28) {
-                val signingInfo = packageInfo.signingInfo ?: return null
+                val signingInfo = packageInfo.signingInfo ?: return emptyList()
                 if (signingInfo.hasMultipleSigners()) signingInfo.apkContentsSigners.toList()
                 else signingInfo.signingCertificateHistory.toList()
             } else {
@@ -163,17 +189,23 @@ class InstalledAppProvider(private val context: Context) {
         } catch (_: Exception) {
             emptyList()
         }
+        return signatures.mapNotNull(::parseCertificate)
+    }
 
-        val certs = signatures.mapNotNull(::parseCertificate)
-        // v2/v3 detection needs the raw APK; degrade gracefully when it is unreadable.
+    private fun readSignature(packageInfo: PackageInfo): SignatureInfo? {
+        if (Build.VERSION.SDK_INT >= 28 && packageInfo.signingInfo == null) return null
+        val certs = extractCertificates(packageInfo)
+        // v1/v2/v3 scheme detection needs the raw APK; degrade gracefully when unreadable.
         val apkFile = packageInfo.applicationInfo?.sourceDir?.let(::File)?.takeIf { it.exists() && it.canRead() }
-        val schemes = apkFile?.let { com.apkguard.app.data.apk.ApkSigningBlockReader.read(it) }
+        val schemes = apkFile?.let { ApkSigningBlockReader.read(it) }
+        val hasV1 = apkFile?.let { ApkFileParser.hasV1Signature(it) } ?: false
 
         return SignatureInfo(
-            hasV1 = certs.isNotEmpty(),
+            hasV1 = hasV1,
             hasV2 = schemes?.hasV2 ?: false,
             hasV3 = schemes?.hasV3 ?: false,
             certificates = certs,
+            schemesKnown = apkFile != null,
         )
     }
 
@@ -181,17 +213,7 @@ class InstalledAppProvider(private val context: Context) {
         val factory = CertificateFactory.getInstance("X.509")
         val cert = factory.generateCertificate(ByteArrayInputStream(signature.toByteArray()))
                 as? X509Certificate ?: return null
-        val fingerprint = MessageDigest.getInstance("SHA-256")
-            .digest(cert.encoded)
-            .joinToString("") { "%02x".format(it) }
-        CertificateInfo(
-            subject = cert.subjectDN.toString(),
-            issuer = cert.issuerDN.toString(),
-            notBeforeMs = cert.notBefore?.time,
-            notAfterMs = cert.notAfter?.time,
-            isDebug = cert.subjectDN.toString().contains("CN=Android Debug", ignoreCase = true),
-            sha256 = fingerprint,
-        )
+        cert.toCertificateInfo()
     } catch (_: Exception) {
         null
     }

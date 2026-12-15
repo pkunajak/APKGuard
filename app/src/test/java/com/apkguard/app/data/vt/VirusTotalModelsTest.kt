@@ -84,4 +84,12 @@ class VirusTotalModelsTest {
         assertEquals("completed", analysis.data?.attributes?.status)
         assertEquals(3, analysis.data?.attributes?.stats?.malicious)
     }
+
+    @Test
+    fun `parses upload_url response for large files`() {
+        val response = json.decodeFromString<VtUploadUrlResponse>(
+            """{ "data": "https://www.virustotal.com/api/v3/files/upload/abc" }""",
+        )
+        assertEquals("https://www.virustotal.com/api/v3/files/upload/abc", response.data)
+    }
 }

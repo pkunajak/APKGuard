@@ -55,6 +55,8 @@ data class SignatureInfo(
     val hasV2: Boolean,
     val hasV3: Boolean,
     val certificates: List<CertificateInfo>,
+    /** False when analyzing an installed app whose raw APK file could not be read. */
+    val schemesKnown: Boolean = true,
 )
 
 data class StringsScanResult(
@@ -66,7 +68,25 @@ data class StringsScanResult(
         get() = keywordHits.filter {
             it.contains("su") || it.contains("magisk") || it.contains("chmod")
         }
-    val hasDexClassLoader: Boolean get() = keywordHits.any { it.contains("DexClassLoader") }
+    val hasDexClassLoader: Boolean
+        get() = keywordHits.any {
+            it.contains("DexClassLoader", ignoreCase = true) ||
+                it.contains("InMemoryDexClassLoader", ignoreCase = true)
+        }
+    val hasSmsContentUri: Boolean get() = keywordHits.any { it.equals("content://sms", ignoreCase = true) }
+    val hasShellExec: Boolean
+        get() = keywordHits.any { it.contains("Runtime.getRuntime().exec", ignoreCase = true) }
+    val c2WebhookHits: List<String>
+        get() = keywordHits.filter {
+            it.contains("telegram.org/bot", ignoreCase = true) ||
+                it.contains("discord.com/api/webhooks", ignoreCase = true)
+        }
+    val cleartextUrls: List<String>
+        get() = urls.filter {
+            it.startsWith("http://", ignoreCase = true) &&
+                !it.startsWith("http://localhost", ignoreCase = true) &&
+                !it.startsWith("http://127.0.0.1")
+        }
 }
 
 data class AppIdentity(
@@ -81,10 +101,35 @@ data class AppIdentity(
     val isInstalledApp: Boolean,
 )
 
-/** Only available when scanning installed apps (from ApplicationInfo flags). */
+/** Flags and security-relevant signals extracted from AndroidManifest.xml or ApplicationInfo. */
 data class AppFlags(
     val debuggable: Boolean?,
     val allowBackup: Boolean?,
+    val usesCleartextTraffic: Boolean? = null,
+)
+
+data class ManifestSecuritySignals(
+    val debuggable: Boolean? = null,
+    val allowBackup: Boolean? = null,
+    val usesCleartextTraffic: Boolean? = null,
+    val declaresAccessibilityService: Boolean = false,
+    val declaresNotificationListenerService: Boolean = false,
+    val declaresDeviceAdminReceiver: Boolean = false,
+    val declaresVpnService: Boolean = false,
+    val hasLauncherActivity: Boolean? = null,
+    val unprotectedExportedComponents: List<String> = emptyList(),
+)
+
+data class ApkStructureInfo(
+    val embeddedExecutables: List<String> = emptyList(),
+    val nativeLibraries: List<String> = emptyList(),
+    val packerIndicators: List<String> = emptyList(),
+)
+
+data class InstalledComparison(
+    val installedVersionCode: Long?,
+    val installedVersionName: String?,
+    val installedCertSha256s: Set<String>,
 )
 
 data class VtSummary(
@@ -111,6 +156,8 @@ data class ScanReport(
     val verdict: Verdict,
     val vt: VtSummary? = null,
     val scannedAtMs: Long,
+    val structure: ApkStructureInfo? = null,
+    val fileSizeBytes: Long? = null,
 )
 
 /** Progress stages surfaced to the UI while a scan runs. */

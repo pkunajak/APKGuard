@@ -6,9 +6,11 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
@@ -18,11 +20,14 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
+import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -40,6 +45,7 @@ import androidx.compose.ui.unit.dp
 import androidx.core.os.LocaleListCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.apkguard.app.R
+import com.apkguard.app.ui.ScanController
 import com.apkguard.app.ui.ScanViewModel
 
 @Composable
@@ -48,6 +54,7 @@ fun SettingsScreen(
     onBack: () -> Unit,
 ) {
     val savedKey by vm.vtApiKey.collectAsStateWithLifecycle()
+    val keyTestState by vm.keyTestState.collectAsStateWithLifecycle()
 
     // null until the user edits; the field then shows the working copy.
     var editing by remember { mutableStateOf<String?>(null) }
@@ -55,13 +62,15 @@ fun SettingsScreen(
     var saved by rememberSaveable { mutableStateOf(false) }
     val keyValue = editing ?: savedKey
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
+    Scaffold(contentWindowInsets = WindowInsets.safeDrawing) { innerPadding ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding)
+                .verticalScroll(rememberScrollState())
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = onBack) {
                 Icon(
@@ -85,6 +94,7 @@ fun SettingsScreen(
             onValueChange = {
                 editing = it
                 saved = false
+                vm.clearKeyTestState()
             },
             label = { Text(stringResource(R.string.settings_vt_key_label)) },
             placeholder = { Text(stringResource(R.string.settings_vt_key_hint)) },
@@ -112,6 +122,10 @@ fun SettingsScreen(
                     saved = true
                 },
             ) { Text(stringResource(R.string.settings_vt_key_save)) }
+            OutlinedButton(
+                onClick = { vm.testVirusTotalApiKey(keyValue) },
+                enabled = keyValue.isNotBlank() && keyTestState !is ScanController.KeyTestState.Testing,
+            ) { Text(stringResource(R.string.settings_vt_key_test)) }
             if (saved) {
                 Text(
                     stringResource(R.string.settings_vt_key_saved),
@@ -119,6 +133,35 @@ fun SettingsScreen(
                     style = MaterialTheme.typography.bodyMedium,
                 )
             }
+        }
+        when (val kt = keyTestState) {
+            ScanController.KeyTestState.Idle -> Unit
+            ScanController.KeyTestState.Testing -> Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                Text(
+                    stringResource(R.string.settings_vt_key_testing),
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            }
+            ScanController.KeyTestState.Valid -> Text(
+                stringResource(R.string.settings_vt_key_valid),
+                color = MaterialTheme.colorScheme.primary,
+                style = MaterialTheme.typography.bodySmall,
+            )
+            is ScanController.KeyTestState.Failed -> Text(
+                stringResource(
+                    when (kt.code) {
+                        ScanController.VtErrorCode.INVALID_KEY -> R.string.vt_error_invalid_key
+                        ScanController.VtErrorCode.RATE_LIMIT -> R.string.vt_error_rate_limit
+                        else -> R.string.vt_error_network
+                    },
+                ),
+                color = MaterialTheme.colorScheme.error,
+                style = MaterialTheme.typography.bodySmall,
+            )
         }
         Text(
             stringResource(R.string.settings_vt_howto),
@@ -162,6 +205,7 @@ fun SettingsScreen(
             style = MaterialTheme.typography.bodySmall,
         )
         Spacer(Modifier.size(24.dp))
+        }
     }
 }
 

@@ -85,7 +85,7 @@ object PermissionRiskCatalog {
         ),
         "android.permission.REQUEST_DELETE_PACKAGES" to Entry(
             RiskLevel.DANGEROUS, Severity.MEDIUM,
-            "ถือแอปอื่นออกได้ อาจใช้แทนที่แอปธนาคารด้วยตัวปลอม",
+            "ถอนแอปอื่นออกได้ อาจใช้แทนที่แอปธนาคารด้วยตัวปลอม",
             "Can uninstall other apps, e.g. to replace a banking app with a fake one",
         ),
         "android.permission.BIND_DEVICE_ADMIN" to Entry(
@@ -251,6 +251,58 @@ object PermissionRiskCatalog {
         ),
         "com.android.vending.CHECK_LICENSE" to Entry(
             RiskLevel.SAFE, Severity.INFO, "ตรวจสอบใบอนุญาต Play", "Play license check",
+        ),
+
+        // Modern / special-access permissions
+        "android.permission.BIND_VPN_SERVICE" to Entry(
+            RiskLevel.DANGEROUS, Severity.HIGH,
+            "สร้างการเชื่อมต่อ VPN — สามารถดักอ่านทราฟฟิกเครือข่ายทั้งหมดของเครื่องได้",
+            "Binds a VPN service — can intercept all network traffic on the device",
+        ),
+        "android.permission.BIND_NOTIFICATION_LISTENER_SERVICE" to Entry(
+            RiskLevel.DANGEROUS, Severity.HIGH,
+            "อ่านการแจ้งเตือนทั้งหมด — เข้าถึงรหัส OTP และข้อความจากแอปอื่นได้",
+            "Reads all notifications — can capture OTP codes and messages from other apps",
+        ),
+        "android.permission.READ_MEDIA_IMAGES" to Entry(
+            RiskLevel.NOTEWORTHY, Severity.LOW,
+            "อ่านรูปภาพในเครื่อง (Android 13+)",
+            "Reads photos and images on the device (Android 13+)",
+        ),
+        "android.permission.READ_MEDIA_VIDEO" to Entry(
+            RiskLevel.NOTEWORTHY, Severity.LOW,
+            "อ่านวิดีโอในเครื่อง (Android 13+)",
+            "Reads videos on the device (Android 13+)",
+        ),
+        "android.permission.READ_MEDIA_AUDIO" to Entry(
+            RiskLevel.NOTEWORTHY, Severity.LOW,
+            "อ่านไฟล์เสียงในเครื่อง (Android 13+)",
+            "Reads audio files on the device (Android 13+)",
+        ),
+        "android.permission.USE_FULL_SCREEN_INTENT" to Entry(
+            RiskLevel.NOTEWORTHY, Severity.LOW,
+            "เปิดหน้าจอเต็มจออัตโนมัติ — มักใช้ในสายเรียกเข้า แต่แอปสแปมใช้เด้งโฆษณาหรือหน้าหลอกได้",
+            "Can launch full-screen intents — normal for calls, also abused for intrusive popups",
+        ),
+        "android.permission.READ_CALENDAR" to Entry(
+            RiskLevel.NOTEWORTHY, Severity.LOW,
+            "อ่านตารางนัดหมายในปฏิทิน",
+            "Reads calendar events",
+        ),
+        "android.permission.WRITE_CALENDAR" to Entry(
+            RiskLevel.NOTEWORTHY, Severity.LOW,
+            "เพิ่มหรือแก้ไขนัดหมายในปฏิทิน",
+            "Adds or modifies calendar events",
+        ),
+        "android.permission.BLUETOOTH_SCAN" to Entry(
+            RiskLevel.NOTEWORTHY, Severity.LOW,
+            "สแกนหาอุปกรณ์บลูทูธรอบข้าง",
+            "Scans for nearby Bluetooth devices",
+        ),
+        "android.permission.SCHEDULE_EXACT_ALARM" to Entry(
+            RiskLevel.SAFE, Severity.INFO,
+            "ตั้งเวลาปลุกหรือแจ้งเตือนแบบตรงเวลา",
+            "Schedules exact alarms or reminders",
         ),
     )
 
